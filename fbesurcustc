@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>My Documents</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=Carlito:ital,wght@0,400;0,700;1,400&family=Caladea:ital,wght@0,400;0,700;1,400&family=Noto+Sans+Bengali:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f2;--card:#fff;--ink:#17212b;--line:#c9d0d8;--x:#14774a;--w:#2457a6;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#14191f;--card:#1e262e;--ink:#e8edf2;--line:#394451;--x:#3fbf85;--w:#72a5f0;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#14191f;--card:#1e262e;--ink:#e8edf2;--line:#394451;--x:#3fbf85;--w:#72a5f0;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px 'IBM Plex Sans','Noto Sans Bengali',sans-serif}
+button,select,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:5px 10px}button{cursor:pointer}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 12px;background:var(--card);border-bottom:3px solid var(--c,var(--line))}
+main{max-width:760px;margin:auto;padding:16px}.row{display:flex;gap:8px;align-items:center;background:var(--card);border-left:5px solid var(--c);padding:10px;margin:6px 0}.row a{flex:1;cursor:pointer}
+.grid{overflow:auto;height:65vh;background:var(--card)}table.s{border-collapse:separate;border-spacing:0;table-layout:fixed}.s td,.s th{border:solid var(--line);border-width:0 1px 1px 0;padding:0}.s th{background:var(--bg);font-weight:400;position:sticky;top:0;z-index:2;user-select:none;cursor:pointer}.s th.r{left:0;top:auto;z-index:1}.s th[data-all]{left:0;z-index:3}.s input{display:block;width:100%;height:var(--h,26px);border:0;border-radius:0;background:transparent;padding:2px 6px}.s .gap{border-left:4px double var(--x)}.s tr.gapr>*{border-top:4px double var(--x)}.s td.on{background:#3b82f644}
+.gc,.gr{position:absolute;touch-action:none}.gc{right:0;top:0;width:8px;height:100%;cursor:col-resize}.gr{left:0;bottom:0;width:100%;height:6px;cursor:row-resize}[aria-pressed=true]{background:var(--x);color:var(--card)}
+.page{background:#fff;color:#111;max-width:794px;min-height:900px;margin:16px auto;padding:48px;box-shadow:0 1px 5px #0004;overflow-x:auto;outline:none}
+.page table{border-collapse:collapse;width:100%}.page td,.page th{border:1px solid #555;padding:4px 6px;text-align:left}
+#out{position:fixed;inset:0;overflow:auto;background:var(--bg);padding-top:env(safe-area-inset-top,0)}#sheet{min-height:0;font-size:12px}#sheet tr{page-break-inside:avoid}
+</style>
+</head>
+<body>
+<div id="app"></div><div id="out" hidden></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+<script>
+const $=s=>document.querySelector(s),app=$('#app'),out=$('#out');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let files={},cur=null,col=null,hist=null,dl=null,timer,chain=Promise.resolve(),dirty=new Set(),sel='A1';
+const S=()=>cur.sheets[cur.active];
+const status=t=>{const e=$('#st');if(e)e.textContent=t};
+const snap=f=>JSON.stringify(f.type=='x'?f.sheets||null:f.html),H={};let at=0;
+function track(f){const h=H[f.id]||(H[f.id]={u:[],r:[],last:snap(f)}),n=snap(f);if(n!=h.last){if(Date.now()-at>800||!h.u.length){h.u.push(h.last);if(h.u.length>100)h.u.shift()}h.r=[];h.last=n;at=Date.now()}}
+function apply(f,v){if(f.type=='x'){f.sheets=JSON.parse(v);f.active=Math.min(f.active,f.sheets.length-1)}else f.html=JSON.parse(v)}
+function step(back){const f=cur,h=H[f.id],from=h&&(back?h.u:h.r);if(!from?.length)return status(back?'Nothing to undo':'Nothing to redo');(back?h.r:h.u).push(h.last);h.last=from.pop();apply(f,h.last);at=0;save();open(f)}
+async function history(){const f=cur,box=$('#body');if(!hist)return status('History is not available in this view');flush();await chain;
+ try{const d=(await hist(f.id).get()).docs.sort((a,b)=>b.id.localeCompare(a.id));box.innerHTML='<main><p>Saved copies, one for each day you made changes. Restoring can be undone.</p></main>';const m=box.firstChild,add=(t,fn)=>{const b=document.createElement('button');b.textContent=t;b.style.margin='4px';b.onclick=fn;m.append(b)};
+  add('Back to file',()=>open(f));d.forEach(x=>add('Restore '+x.id,()=>{apply(f,x.data().s);if(f.type=='x')f.active=0;save();open(f)}))}catch(e){status('Could not load history. Try again.')}}
+function save(){const f=cur;track(f);f.updated=Date.now();dirty.add(f);status('Saving…');clearTimeout(timer);timer=setTimeout(flush,700)}
+function flush(){clearTimeout(timer);for(const f of dirty){dirty.delete(f);chain=chain.then(async()=>{try{
+ await col.doc(f.id).set(f);const n=new Date(),day=[n.getFullYear(),n.getMonth()+1,n.getDate()].map(x=>String(x).padStart(2,'0')).join('-');await hist(f.id).doc(day).set({s:snap(f)});
+ status('Saved')}catch(e){dirty.add(f);status('NOT SAVED. Export a copy now. File may be too large or you are offline.')}})}}
+addEventListener('pagehide',flush);document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(!cur||!out.hidden||!(e.ctrlKey||e.metaKey)||!'zy'.includes(k)||e.target.id=='nm')return;e.preventDefault();step(k=='z'&&!e.shiftKey)});addEventListener('beforeunload',e=>{if(dirty.size){flush();e.preventDefault()}});
+function create(type,name,cells){const f={id:'f'+Date.now(),type,name,updated:Date.now()};if(type=='x'){f.cells=cells||{};f.rows=50;f.cols=12}else f.html='<h1>Title</h1><p><br></p>';files[f.id]=f;cur=f;open(f);save()}
+function home(){flush();cur=null;app.innerHTML=`<div class="bar"><b>My Documents</b></div><main><div class="bar">
+<button id="nx">New excel sheet</button><button id="na">New admission sheet</button><button id="nw">New word document</button><button id="bk">Backup all</button><button id="rs">Restore backup</button></div><p>Files are saved in this browser only. Download a backup regularly.</p><div id="list"></div></main>`;
+ $('#bk').onclick=backup;$('#rs').onclick=restore;$('#nx').onclick=()=>create('x','Untitled sheet');$('#nw').onclick=()=>create('w','Untitled document');
+ $('#na').onclick=()=>{const c={};['SL','Admission date','Student name','Father’s name','Mother’s name','Date of birth','Class','Roll','Phone','Address','Fee'].forEach((h,i)=>c[String.fromCharCode(65+i)+1]=h);create('x','Admission data',c)};
+ const l=$('#list'),a=Object.values(files).sort((a,b)=>b.updated-a.updated);if(!a.length)l.textContent='No files yet. Create one above.';
+ a.forEach(f=>{const d=document.createElement('div');d.className='row';d.style.setProperty('--c',`var(--${f.type})`);d.innerHTML=`<a tabindex="0">${esc(f.name)} (${f.type=='x'?'sheet':'document'})</a><button>Delete</button>`;
+  d.firstChild.onclick=()=>{cur=f;open(f)};d.firstChild.onkeydown=e=>{if(e.key=='Enter')d.firstChild.onclick()};
+  const b=d.lastChild;b.onclick=async()=>{if(b.textContent=='Delete'){b.textContent='Confirm delete';return}try{await col.doc(f.id).delete();delete files[f.id];home()}catch(e){b.textContent='Failed, retry'}};l.append(d)})}
+const L=i=>(i>25?L((i/26|0)-1):'')+String.fromCharCode(65+i%26),N=s=>[...s].reduce((n,c)=>n*26+c.charCodeAt()-64,0)-1;
+// formulas
+function val(k,seen=new Set()){const C=S().cells,v=C[k]??'';if(v[0]!='=')return v;if(seen.has(k))return'#CYCLE';seen=new Set(seen).add(k);
+ const s=v.slice(1).replace(/"[^"]*"|\s+|[^"\s]+/g,m=>m[0]=='"'?m:/\s/.test(m)?'':m.toUpperCase()),t=s.match(/(SUM|AVERAGE|COUNTIF|COUNTA|COUNT|MIN|MAX|PRODUCT)\(("[^"]*"|[^()"])*\)|[A-Z]+\d+|\d+\.?\d*|[-+*\/()]/g)||[];if(t.join('')!=s)return'#ERROR';let p=0;
+ const range=a=>{const m=a.match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);if(!m)return[a.replace(/"/g,'')];const o=[],c=[N(m[1]),N(m[3]||m[1])].sort((x,y)=>x-y),r=[+m[2],+(m[4]||m[2])].sort((x,y)=>x-y);for(let i=c[0];i<=c[1];i++)for(let j=r[0];j<=r[1];j++)o.push(val(L(i)+j,seen));return o};
+ const fn=(f,args)=>{const a=args.match(/"[^"]*"|[^,]+/g)||[];if(f=='COUNTIF'){const w=String(range(a[1]||'""')[0]).toUpperCase();return range(a[0]).filter(y=>String(y).toUpperCase()==w).length}
+  const all=a.flatMap(range);if(f=='COUNTA')return all.filter(y=>y!=='').length;const n=all.filter(y=>y!==''&&!isNaN(y)).map(Number),sum=n.reduce((x,y)=>x+y,0);
+  return f=='SUM'?sum:f=='AVERAGE'?sum/n.length:f=='COUNT'?n.length:f=='PRODUCT'?n.reduce((x,y)=>x*y,1):n.length?Math[f.toLowerCase()](...n):0};
+ const atom=()=>{const x=t[p++]||'?';if(x=='-')return-atom();if(x=='('){const r=add();p++;return r}const m=x.match(/^([A-Z]+)\((.*)\)$/);return m?fn(m[1],m[2]):Number(/^[A-Z]/.test(x)?val(x,seen):x)};
+ const mul=()=>{let r=atom();while(t[p]=='*'||t[p]=='/')r=t[p++]=='*'?r*atom():r/atom();return r};
+ const add=()=>{let r=mul();while(t[p]=='+'||t[p]=='-')r=t[p++]=='+'?r+mul():r-mul();return r};
+ const r=add();return p==t.length&&isFinite(r)?String(+r.toFixed(8)):'#ERROR'}
+function open(f){const x=f.type=='x';if(x&&!f.sheets){f.sheets=[{name:'Sheet1',cells:f.cells||{},rows:f.rows||50,cols:f.cols||12}];delete f.cells;f.active=0}
+ app.innerHTML=`<div class="bar" style="--c:var(--${f.type})"><button id="back">All files</button><input id="nm" aria-label="File name"><button id="un">Undo</button><button id="re">Redo</button><button id="hi">History</button><button id="op">Output</button><span id="st" role="status"></span></div><div class="bar" id="tools"></div><div id="body"></div>`;
+ $('#back').onclick=home;$('#nm').value=f.name;$('#nm').oninput=e=>{f.name=e.target.value;save()};$('#op').onclick=output;x?sheet():doc();track(f);$('#un').onclick=()=>step(true);$('#re').onclick=()=>step(false);$('#hi').onclick=history}
+let clip=null;
+const shift=(v,dc,dr)=>v[0]!='='?v:v.replace(/("[^"]*")|\b([A-Z]+)(\d+)\b/gi,(m,q,c,r)=>q?m:L(Math.max(0,N(c.toUpperCase())+dc))+Math.max(1,+r+dr));
+function sheet(){const f=cur,s=S();s.w=s.w||{};s.h=s.h||{};s.hr=s.hr||{};s.hc=s.hc||{};const V=[...Array(s.cols).keys()].filter(c=>!s.hc[c]),gap=c=>s.hc[c-1]?' class="gap"':'';let a={c:0,r:1},b={...a},keep=false,ext=false;
+ $('#tools').innerHTML='<b id="ref"></b><input id="fx" aria-label="Formula bar" style="flex:1;min-width:160px"><select id="fn" aria-label="Insert formula"><option value="">Formula…</option><option value="SUM">Sum</option><option value="AVERAGE">Average</option><option value="COUNT">Count numbers</option><option value="COUNTA">Count entries</option><option value="MIN">Minimum</option><option value="MAX">Maximum</option><option value="PRODUCT">Multiply</option><option value="SUB">Subtract</option></select><button id="cp">Copy</button><button id="ct">Cut</button><button id="ps">Paste</button><button id="cl2">Clear</button><button id="ex" aria-pressed="false">Select range</button><button id="fit">Fit columns</button><button id="hr">Hide rows</button><button id="hc">Hide columns</button><button id="us">Unhide selected</button><button id="ua">Unhide all</button><button id="ar">Add rows</button><button id="ac">Add column</button>';
+ const W=c=>s.w[c]||110;let h='<colgroup><col style="width:46px">';for(const c of V)h+=`<col data-col="${c}" style="width:${W(c)}px">`;
+ h+='</colgroup><thead><tr><th data-all aria-label="Select all"></th>';for(const c of V)h+=`<th${gap(c)} data-c="${c}">${L(c)}<i class="gc" data-g="${c}"></i></th>`;h+='</tr></thead><tbody>';
+ for(let r=1;r<=s.rows;r++){if(s.hr[r])continue;h+=`<tr class="${s.hr[r-1]?'gapr':''}" style="--h:${s.h[r]||26}px"><th class="r" data-r="${r}">${r}<i class="gr" data-g="${r}"></i></th>`;for(const c of V)h+=`<td${gap(c)}><input data-k="${L(c)+r}" aria-label="${L(c)+r}"></td>`;h+='</tr>'}
+ $('#body').innerHTML=`<div class="grid"><table class="s">${h}</tbody></table></div><div class="bar" id="tabs"></div>`;
+ const g=$('.grid'),T=g.firstChild,colEl=c=>T.querySelector(`col[data-col="${c}"]`),inputs=[...g.querySelectorAll('input')],el=k=>g.querySelector(`[data-k="${k}"]`);
+ const width=()=>T.style.width=46+V.map(W).reduce((x,y)=>x+y,0)+'px';width();
+ const pos=k=>{const[,c,r]=k.match(/([A-Z]+)(\d+)/);return{c:N(c),r:+r}},box=()=>({c1:Math.min(a.c,b.c),c2:Math.max(a.c,b.c),r1:Math.min(a.r,b.r),r2:Math.max(a.r,b.r)}),multi=()=>a.c!=b.c||a.r!=b.r,A=()=>L(a.c)+a.r;
+ const set=(k,v)=>{v===''?delete s.cells[k]:s.cells[k]=v};
+ const paint=()=>{const x=box();inputs.forEach(i=>{const p=pos(i.dataset.k);i.parentNode.classList.toggle('on',p.c>=x.c1&&p.c<=x.c2&&p.r>=x.r1&&p.r<=x.r2)});$('#ref').textContent=A()+(multi()?':'+L(b.c)+b.r:'');$('#fx').value=s.cells[A()]||''};
+ const all=()=>inputs.forEach(i=>{if(i!=document.activeElement)i.value=val(i.dataset.k)});
+ const go=()=>{keep=true;el(A()).focus({preventScroll:true});keep=false;paint()};
+ g.addEventListener('focusin',e=>{const k=e.target.dataset.k;if(!k)return;if(!keep)a=b=pos(k);e.target.value=s.cells[k]||'';e.target.select();paint()});
+ g.addEventListener('focusout',()=>setTimeout(all));g.oninput=e=>{set(e.target.dataset.k,e.target.value);$('#fx').value=e.target.value;save()};
+ $('#fx').oninput=e=>{set(A(),e.target.value);el(A()).value=e.target.value;all();save()};
+ // selection by cell, column, row
+ const hit=(t,more)=>{const d=t.dataset;if(d.k){const p=pos(d.k);if(!more)a=p;b=p}else if(d.c){if(!more)a={c:+d.c,r:1};b={c:+d.c,r:s.rows}}else if(d.r){if(!more)a={c:0,r:+d.r};b={c:s.cols-1,r:+d.r}}else if('all'in d){a={c:0,r:1};b={c:s.cols-1,r:s.rows}}else return false;return true};
+ g.onpointerdown=e=>{if(e.target.dataset.g!=null)size(e,e.target)};
+ g.onmousedown=e=>{const t=e.target;if(t.dataset.g!=null)return;const more=e.shiftKey||ext;if(t.dataset.k&&!more)return;const c=t.closest('[data-k],[data-c],[data-r],[data-all]');if(c&&hit(c,more)){e.preventDefault();go()}};
+ g.onpointerover=e=>{if(e.pointerType!='mouse'||e.buttons!=1)return;const t=e.target.closest('[data-k],[data-c],[data-r]');if(t&&hit(t,true)){getSelection().removeAllRanges();paint()}};
+ // resize
+ function size(e,t){e.preventDefault();const col=t.className=='gc',n=+t.dataset.g,tr=t.closest('tr'),start=col?e.clientX:e.clientY,was=col?W(n):s.h[n]||26;t.setPointerCapture(e.pointerId);
+  t.onpointermove=m=>{const v=Math.max(col?40:22,was+(col?m.clientX:m.clientY)-start);if(col){s.w[n]=v;colEl(n).style.width=v+'px';width()}else{s.h[n]=v;tr.style.setProperty('--h',v+'px')}};
+  t.onpointerup=()=>{t.onpointermove=null;save()}}
+ const ctx=document.createElement('canvas').getContext('2d');ctx.font="15px 'IBM Plex Sans'";
+ const fit=c=>{let w=60;for(let r=1;r<=s.rows;r++)w=Math.max(w,ctx.measureText(val(L(c)+r)).width+20);s.w[c]=Math.ceil(w);colEl(c).style.width=s.w[c]+'px';width()};
+ g.ondblclick=e=>{if(e.target.className=='gc'){fit(+e.target.dataset.g);save()}};$('#fit').onclick=()=>{V.forEach(fit);save()};
+ // clipboard
+ const last=()=>{const x=box();let R=x.r1,C=x.c1;for(const k in s.cells){const p=pos(k);if(p.c>=x.c1&&p.c<=x.c2&&p.r>=x.r1&&p.r<=x.r2){R=Math.max(R,p.r);C=Math.max(C,p.c)}}return{...x,R,C}};
+ const copy=()=>{const x=last(),raw=[],text=[];for(let r=x.r1;r<=x.R;r++){const u=[],v=[];if(s.hr[r])continue;for(let c=x.c1;c<=x.C;c++){if(s.hc[c])continue;u.push(s.cells[L(c)+r]||'');v.push(val(L(c)+r))}raw.push(u);text.push(v.join('\t'))}clip={raw,c:x.c1,r:x.r1,text:text.join('\n')};return clip.text};
+ const clear=()=>{const x=box();for(const k in s.cells){const p=pos(k);if(p.c>=x.c1&&p.c<=x.c2&&p.r>=x.r1&&p.r<=x.r2&&!s.hr[p.r]&&!s.hc[p.c])delete s.cells[k]}save();el(A()).value='';all();paint()};
+ const paste=text=>{const own=clip&&clip.text==text,src=own?clip.raw:text.split('\n').map(l=>l.split('\t')),x=box(),one=src.length==1&&src[0].length==1;
+  const R=one?x.r2-x.r1+1:src.length,C=one?x.c2-x.c1+1:Math.max(...src.map(l=>l.length));
+  for(let i=0;i<R;i++)for(let j=0;j<C;j++){const v=(one?src[0][0]:src[i][j])??'';set(L(x.c1+j)+(x.r1+i),own?shift(v,x.c1+j-(one?clip.c:clip.c+j),x.r1+i-(one?clip.r:clip.r+i)):v)}
+  s.rows=Math.max(s.rows,x.r1+R-1);s.cols=Math.max(s.cols,x.c1+C);save();sheet()};
+ const partial=i=>!multi()&&i.selectionStart!=i.selectionEnd&&i.selectionEnd-i.selectionStart<i.value.length;
+ g.oncopy=g.oncut=e=>{if(partial(e.target))return;e.preventDefault();e.clipboardData.setData('text/plain',copy());if(e.type=='cut')clear()};
+ g.onpaste=e=>{const t=e.clipboardData.getData('text').replace(/\r/g,'').replace(/\n$/,'');if(!multi()&&!/[\t\n]/.test(t)&&!(clip&&clip.text==t))return;e.preventDefault();paste(t)};
+ const toClip=()=>{const t=copy();navigator.clipboard?.writeText(t).catch(()=>{});status('Copied')};
+ $('#cp').onclick=toClip;$('#ct').onclick=()=>{toClip();clear()};$('#cl2').onclick=clear;$('#ps').onclick=()=>clip?paste(clip.text):status('Copy cells first, or press Ctrl+V');
+ $('#ex').onclick=e=>{ext=!ext;e.target.setAttribute('aria-pressed',ext)};
+ g.onkeydown=e=>{const i=e.target,whole=i.selectionEnd-i.selectionStart==i.value.length;
+  if(e.key=='Delete'&&(multi()||whole)){e.preventDefault();return clear()}
+  const d={Enter:[0,1],ArrowDown:[0,1],ArrowUp:[0,-1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];if(!d||(d[0]&&!whole))return;e.preventDefault();
+  const more=e.shiftKey&&e.key!='Enter',p=more?b:a,n={c:Math.min(s.cols-1,Math.max(0,p.c+d[0])),r:Math.min(s.rows,Math.max(1,p.r+d[1]))};while(s.hr[n.r]&&n.r>1&&n.r<s.rows)n.r+=d[1];while(s.hc[n.c]&&n.c>0&&n.c<s.cols-1)n.c+=d[0];if(!el(L(n.c)+n.r))return;if(more){b=n;paint()}else el(L(n.c)+n.r).focus()};
+ $('#fn').onchange=e=>{const n=e.target.value,x=last();e.target.value='';if(!n)return;
+  if(n=='SUB'){if(x.c2-x.c1!=1)return status('Select two side-by-side columns to subtract');for(let r=x.r1;r<=x.R;r++){const p=val(L(x.c1)+r),q=val(L(x.c2)+r);if(p!==''&&q!==''&&!isNaN(p)&&!isNaN(q))set(L(x.c2+1)+r,`=${L(x.c1)+r}-${L(x.c2)+r}`)}s.cols=Math.max(s.cols,x.c2+2)}
+  else if(!multi())return status('Select the cells to calculate first');
+  else if(x.r1==x.r2){set(L(x.c2+1)+x.r1,`=${n}(${L(x.c1)+x.r1}:${L(x.c2)+x.r1})`);s.cols=Math.max(s.cols,x.c2+2)}
+  else{for(let c=x.c1;c<=x.c2;c++)set(L(c)+(x.R+1),`=${n}(${L(c)+x.r1}:${L(c)+x.R})`);s.rows=Math.max(s.rows,x.R+1)}save();sheet()};
+ const vis=(set,hide)=>{const x=box(),row=set=='hr',m=s[set];for(let i=row?x.r1:x.c1;i<=(row?x.r2:x.c2);i++)hide?m[i]=true:delete m[i]},done=()=>{save();sheet()};
+ $('#hr').onclick=()=>{vis('hr',true);done()};$('#hc').onclick=()=>{vis('hc',true);done()};$('#us').onclick=()=>{vis('hr');vis('hc');done()};$('#ua').onclick=()=>{s.hr={};s.hc={};done()};
+ $('#ar').onclick=()=>{s.rows+=25;save();sheet()};$('#ac').onclick=()=>{s.cols++;save();sheet()};
+ // sheet tabs
+ const tabs=$('#tabs'),btn=(t,fn)=>{const q=document.createElement('button');q.textContent=t;q.onclick=()=>fn(q);tabs.append(q);return q},show=i=>{f.active=i;save();sheet()};
+ f.sheets.forEach((q,i)=>btn(q.name,()=>{if(i!=f.active)show(i)}).setAttribute('aria-pressed',i==f.active));
+ btn('+ New sheet',()=>{let n=f.sheets.length+1;while(f.sheets.some(q=>q.name=='Sheet'+n))n++;f.sheets.push({name:'Sheet'+n,cells:{},rows:50,cols:12});show(f.sheets.length-1)});
+ btn('Rename',q=>{const i=document.createElement('input');i.value=s.name;i.maxLength=31;i.setAttribute('aria-label','Sheet name');q.replaceWith(i);i.focus();i.onkeydown=e=>{if(e.key=='Enter')i.blur()};
+  i.onblur=()=>{const v=i.value.replace(/[\\\/?*\[\]:]/g,'').trim();if(v&&!f.sheets.some(o=>o!=s&&o.name.toLowerCase()==v.toLowerCase()))s.name=v;save();sheet()}});
+ if(f.sheets.length>1)btn('Delete sheet',q=>{if(q.textContent=='Delete sheet')q.textContent='Confirm delete';else{f.sheets.splice(f.active,1);show(0)}});
+ all();paint()}
+const KEEP=['text-align','font-family','font-size','line-height'];
+function clean(html){const d=new DOMParser().parseFromString(html,'text/html');d.querySelectorAll('script,style,iframe,object,embed,img,svg,math,link,meta,form,input,button').forEach(e=>e.remove());
+ d.body.querySelectorAll('*').forEach(e=>{const css=KEEP.map(k=>[k,e.style.getPropertyValue(k)]).filter(([,v])=>v&&!/url|\(/.test(v));[...e.attributes].forEach(a=>e.removeAttribute(a.name));css.forEach(([k,v])=>e.style.setProperty(k,v))});return d.body.innerHTML}
+function doc(){const f=cur,sl=(id,label,opts)=>`<select id="${id}" aria-label="${label}"><option value="">${label}</option>${opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select>`;
+ $('#tools').innerHTML=sl('ff','Font',[["'IBM Plex Sans'",'IBM Plex Sans'],["'Times New Roman', serif",'Times New Roman'],['Cambria, Caladea, serif','Cambria'],['Arial, sans-serif','Arial'],['Calibri, Carlito, sans-serif','Calibri']])+sl('fs','Size',[8,9,10,11,12,14,16,18,20,24,28,36,48,72].map(n=>[n,n]))+sl('lh','Line spacing',[.5,1,1.15,1.25,1.5,2,2.5,3].map(n=>[n,n]))+[['bold','<b>B</b>'],['italic','<i>I</i>'],['underline','<u>U</u>'],['formatBlock:h1','Heading'],['formatBlock:h2','Subheading'],['formatBlock:p','Normal'],['justifyLeft','Left'],['justifyCenter','Center'],['justifyRight','Right'],['justifyFull','Justify'],['insertUnorderedList','Bullets'],['insertOrderedList','Numbering'],['table','Table']].map(([c,t])=>`<button data-c="${c}">${t}</button>`).join('');
+ $('#body').innerHTML='<div class="page" id="ed" contenteditable="true"></div>';const ed=$('#ed');ed.innerHTML=clean(f.html);let range=null;
+ const up=()=>{f.html=ed.innerHTML;save()};ed.oninput=up;
+ document.onselectionchange=()=>{const s=getSelection();if(s.rangeCount&&ed.contains(s.anchorNode))range=s.getRangeAt(0).cloneRange()};
+ const back=()=>{ed.focus();if(range){getSelection().removeAllRanges();getSelection().addRange(range)}};
+ ed.onpaste=e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))};
+ $('#ff').onchange=e=>{const v=e.target.value;e.target.value='';if(!v)return;back();document.execCommand('styleWithCSS',false,true);document.execCommand('fontName',false,v);document.execCommand('styleWithCSS',false,false);up()};
+ $('#fs').onchange=e=>{const v=e.target.value;e.target.value='';if(!v)return;back();document.execCommand('styleWithCSS',false,false);document.execCommand('fontSize',false,'7');
+  ed.querySelectorAll('font[size="7"]').forEach(o=>{const n=document.createElement('span');n.style.fontSize=v+'pt';if(o.face)n.style.fontFamily=o.face;n.append(...o.childNodes);n.querySelectorAll('[style]').forEach(c=>c.style.fontSize='');o.replaceWith(n)});up()};
+ $('#lh').onchange=e=>{const v=e.target.value;e.target.value='';if(!v)return;back();if(!ed.querySelector('p,h1,h2,div,li,td'))document.execCommand('formatBlock',false,'p');const s=getSelection();if(!s.rangeCount)return;
+  ed.querySelectorAll('p,h1,h2,div,li,td').forEach(b=>{if(s.containsNode(b,true))b.style.lineHeight=v});up()};
+ $('#tools').onmousedown=e=>{if(e.target.closest('button'))e.preventDefault()};$('#tools').onclick=e=>{const c=e.target.closest('[data-c]')?.dataset.c;if(!c)return;if(!ed.contains(getSelection().anchorNode))back();const[a,b]=c.split(':');
+  if(c=='table')document.execCommand('insertHTML',false,'<table>'+('<tr>'+'<td><br></td>'.repeat(3)+'</tr>').repeat(3)+'</table><p><br></p>');else document.execCommand(a,false,b);up()}}
+function used(all){const s=S();let R=0,C=0;for(const k in s.cells){const[,c,r]=k.match(/([A-Z]+)(\d+)/);R=Math.max(R,+r);C=Math.max(C,N(c)+1)}
+ const rows=[...Array(R).keys()].filter(r=>all||!s.hr?.[r+1]),cols=[...Array(C).keys()].filter(c=>all||!s.hc?.[c]),g=rows.map(r=>cols.map(c=>val(L(c)+(r+1))));return all?g:g.filter(a=>a.some(v=>v!==''))}
+function output(){const f=cur,x=f.type=='x',rows=x?used():null;out.hidden=false;app.hidden=true;
+ out.innerHTML=`<div class="bar"><button id="cl">Close</button><button data-f="pdf">Download PDF</button><button data-f="docx">Download Word</button>${x?'<button data-f="xlsx">Download Excel</button>':''}<select id="or" aria-label="Page orientation"><option value="portrait">Portrait</option><option value="landscape" ${x?'selected':''}>Landscape</option></select><span id="msg" role="status">To print, download the PDF and print it.</span></div><div class="page" id="sheet"></div>`;
+ $('#sheet').innerHTML=x?`<h2 style="text-align:center">${esc(f.name)}</h2>${f.sheets.length>1?`<p style="text-align:center">${esc(S().name)}</p>`:''}`+(rows.length?`<table><thead><tr>${rows[0].map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${rows.slice(1).map(r=>`<tr>${r.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table><p>Total records: ${rows.length-1}</p>`:'<p>This sheet is empty.</p>'):clean(f.html);
+ $('#cl').onclick=()=>{out.hidden=true;app.hidden=false};
+ out.querySelectorAll('[data-f]').forEach(b=>b.onclick=async()=>{const t=b.dataset.f,o=$('#or').value,msg=$('#msg');if(!dl){msg.textContent='Downloads are not available in this view.';return}msg.textContent='Preparing…';
+  try{let data;if(t=='pdf')data=await html2pdf().set({margin:8,html2canvas:{scale:2},jsPDF:{format:'a4',orientation:o},pagebreak:{mode:['css','legacy']}}).from($('#sheet')).outputPdf('blob');
+   else if(t=='xlsx'){const wb=XLSX.utils.book_new(),was=f.active;f.sheets.forEach((q,n)=>{f.active=n;const ws=XLSX.utils.aoa_to_sheet(used(true).map((r,i)=>r.map(v=>i&&/^-?(0|[1-9]\d{0,9})(\.\d+)?$/.test(v)?+v:v)));ws['!cols']=Array.from({length:q.cols},(_,c)=>({wpx:q.w?.[c]||110,hidden:!!q.hc?.[c]}));ws['!rows']=Array.from({length:q.rows},(_,r)=>({hidden:!!q.hr?.[r+1]}));XLSX.utils.book_append_sheet(wb,ws,q.name)});f.active=was;data=new Blob([XLSX.write(wb,{type:'array',bookType:'xlsx'})])}
+   else data=await word($('#sheet'),o);
+   await dl.save({filename:(f.name.replace(/[\\/:*?"<>|]/g,'-')||'file')+'.'+t,data});msg.textContent='Done.'}catch(e){msg.textContent='Download did not finish. Try again.'}})}
+function word(root,o){const D=docx;
+ const look=(e,s)=>({...s,...(e.face&&{font:e.face.split(',')[0].replace(/['"]/g,'')}),...(e.style?.fontFamily&&{font:e.style.fontFamily.split(',')[0].replace(/['"]/g,'')}),...(e.style?.fontSize?.endsWith('pt')&&{size:2*parseFloat(e.style.fontSize)}),...(/^(B|STRONG|TH)$/.test(e.nodeName)&&{bold:true}),...(/^(I|EM)$/.test(e.nodeName)&&{italics:true}),...(e.nodeName=='U'&&{underline:{}})});
+ const runs=(n,s={})=>[...n.childNodes].flatMap(c=>c.nodeType==3?[new D.TextRun({text:c.textContent,...s})]:c.nodeName=='BR'?[]:runs(c,look(c,s)));
+ const para=(e,extra={})=>{const lh=e.closest('[style*="line-height"]')?.style.lineHeight,al=e.closest('[style*="text-align"]')?.style.textAlign;return new D.Paragraph({children:runs(e,look(e,{})),alignment:{center:'center',right:'right',justify:'both'}[al],heading:{H1:'Heading1',H2:'Heading2'}[e.nodeName],...(lh&&{spacing:{line:Math.round(240*lh)}}),...extra})};
+ const blocks=n=>[...n.childNodes].flatMap(e=>{if(e.nodeType==3)return e.textContent.trim()?[new D.Paragraph(e.textContent)]:[];
+  if(e.nodeName=='TABLE')return[new D.Table({width:{size:100,type:'pct'},rows:[...e.rows].map(r=>new D.TableRow({children:[...r.cells].map(c=>new D.TableCell({children:[para(c)]}))}))})];
+  if(/^(UL|OL)$/.test(e.nodeName))return[...e.children].map((li,i)=>e.nodeName=='UL'?para(li,{bullet:{level:0}}):new D.Paragraph({children:[new D.TextRun(i+1+'. '),...runs(li)]}));
+  return e.querySelector('table,ul,ol,div,p,h1,h2')?blocks(e):[para(e)]});
+ const size=o=='landscape'?{orientation:'landscape'}:{};
+ return D.Packer.toBlob(new D.Document({sections:[{properties:{page:{size}},children:blocks(root)}]}))}
+// Storage: this browser's IndexedDB
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+function openStore(){const r=indexedDB.open('my-documents',1);r.onupgradeneeded=()=>{r.result.createObjectStore('files');r.result.createObjectStore('history')};return req(r)}
+let idb;
+const run=(name,mode,fn)=>new Promise((ok,no)=>{const t=idb.transaction(name,mode),r=fn(t.objectStore(name));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)});
+const under=p=>IDBKeyRange.bound(p,p+'\uffff');
+const fileStore={get:async()=>({docs:(await run('files','readonly',s=>s.getAll())).map(f=>({id:f.id,data:()=>f}))}),
+ doc:id=>({set:f=>run('files','readwrite',s=>s.put(f,id)),delete:async()=>{await run('files','readwrite',s=>s.delete(id));await run('history','readwrite',s=>s.delete(under(id+'/')))}})};
+const historyStore=fid=>({get:async()=>{const keys=await run('history','readonly',s=>s.getAllKeys(under(fid+'/'))),vals=await run('history','readonly',s=>s.getAll(under(fid+'/')));return{docs:keys.map((k,i)=>({id:k.split('/')[1],data:()=>vals[i]}))}},
+ doc:day=>({set:v=>run('history','readwrite',s=>s.put(v,fid+'/'+day))})});
+function saveBlob(data,name){const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+dl={save:async({filename,data})=>saveBlob(data,filename)};
+async function backup(){flush();await chain;saveBlob(new Blob([JSON.stringify({app:'my-documents',files})],{type:'application/json'}),'my-documents-backup.json')}
+function restore(){const i=document.createElement('input');i.type='file';i.accept='.json';i.onchange=async()=>{try{const b=JSON.parse(await i.files[0].text());if(b.app!='my-documents')throw 0;
+ let n=0;for(const f of Object.values(b.files)){if(!/^f\d+$/.test(f.id)||!['x','w'].includes(f.type))continue;const old=files[f.id];if(old&&old.updated>=f.updated)continue;files[f.id]=f;await col.doc(f.id).set(f);n++}
+ home();alert(n+' file(s) restored.')}catch(e){alert('That file could not be restored. Choose a backup made by this site.')}};i.click()}
+(async()=>{app.textContent='Loading your files…';
+ try{idb=await openStore();(await fileStore.get()).docs.forEach(d=>files[d.id]=d.data());col=fileStore;hist=historyStore;navigator.storage?.persist?.()}
+ catch(e){app.textContent='This browser is blocking storage, so files cannot be saved. Leave private browsing and reload.';return}
+ home()})();
+</script>
+</body>
+</html>
